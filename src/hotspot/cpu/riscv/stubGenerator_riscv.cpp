@@ -4961,8 +4961,7 @@ class StubGenerator: public StubCodeGenerator {
       //
       // mul(Rlo_mn, Rm, Rn);
       // cad(zr, tmp0, Rlo_mn);
-      subi(t0, tmp0, 1);
-      sltu(t0, t0, tmp0); // Set carry iff tmp0 is nonzero
+      sltu(t0, zr, tmp0); // Set carry iff tmp0 is nonzero
       cadc(tmp0, tmp1, Rhi_mn, t0);
       add(tmp1, tmp2, t0);
       mv(tmp2, zr);
@@ -5064,7 +5063,7 @@ class StubGenerator: public StubCodeGenerator {
 
     // Move memory at s to d, reversing words.
     //    Increments d to end of copied memory
-    //    Destroys tmp1, tmp2
+    //    Destroys tmp1, tmp2, t0, and v1 when RVV is enabled
     //    Preserves len
     //    Leaves s pointing to the address which was in d at start
     void reverse(Register d, Register s, Register len, Register tmp1, Register tmp2) {
@@ -5072,8 +5071,28 @@ class StubGenerator: public StubCodeGenerator {
       assert(tmp2->encoding() < x28->encoding(), "register corruption");
 
       shift_left_add(s, len, s, LogBytesPerWord, tmp1);
-      mv(tmp1, len);
-      unroll_2(tmp1,  &MontgomeryMultiplyGenerator::reverse1, d, s, tmp2);
+      if (UseRVV) {
+        Label loop, done;
+        // Reverse all int words: this also exchanges the two halves of
+        // each long, exactly as the scalar reverse1 rotation does.
+        slli(tmp1, len, 1);
+        beqz(tmp1, done);
+        subi(s, s, sizeof(jint));
+        mv(t0, -BytesPerInt);
+        bind(loop);
+        vsetvli(tmp2, tmp1, Assembler::e32, Assembler::m1);
+        vlse32_v(v1, s, t0);
+        vse32_v(v1, d);
+        sub(tmp1, tmp1, tmp2);
+        slli(tmp2, tmp2, LogBytesPerInt);
+        sub(s, s, tmp2);
+        add(d, d, tmp2);
+        bnez(tmp1, loop);
+        bind(done);
+      } else {
+        mv(tmp1, len);
+        unroll_2(tmp1, &MontgomeryMultiplyGenerator::reverse1, d, s, tmp2);
+      }
       slli(tmp1, len, LogBytesPerWord);
       sub(s, d, tmp1);
     }
@@ -5151,8 +5170,7 @@ class StubGenerator: public StubCodeGenerator {
       //
       // mul(Rlo_mn, Rm, Rn);
       // cad(zr, tmp, Rlo_mn);
-      subi(t0, tmp0, 1);
-      sltu(t0, t0, tmp0); // Set carry iff tmp0 is nonzero
+      sltu(t0, zr, tmp0); // Set carry iff tmp0 is nonzero
       cadc(tmp0, tmp1, Rhi_mn, t0);
       add(tmp1, tmp2, t0);
       mv(tmp2, zr);
