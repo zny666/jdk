@@ -3007,9 +3007,9 @@ void C2_MacroAssembler::string_compare_v(Register str1, Register str2, Register 
     VectorRegister vstr2 = encLU ? v4 : v8;
 
     bind(loop);
-    vsetvli(tmp1, cnt2, Assembler::e8, Assembler::m2);
-    vle8_v(vstr1, strL);
     vsetvli(tmp1, cnt2, Assembler::e16, Assembler::m4);
+    // EEW=8 gives EMUL=2 while retaining the e16/m4 character count.
+    vle8_v(vstr1, strL);
     vzext_vf2(vstr2, vstr1);
     vle16_v(vstr1, strU);
     vmsne_vv(v4, vstr2, vstr1);
@@ -3041,9 +3041,10 @@ void C2_MacroAssembler::byte_array_inflate_v(Register src, Register dst, Registe
 
   BLOCK_COMMENT("byte_array_inflate_v {");
   bind(loop);
-  vsetvli(tmp, len, Assembler::e8, Assembler::m2);
+  // Both the narrow load and the widening operation use the same VL.
+  // v6:m2 occupies the high half of the widening destination v4:m4.
+  vsetvli(tmp, len, Assembler::e16, Assembler::m4);
   vle8_v(v6, src);
-  vsetvli(t0, len, Assembler::e16, Assembler::m4);
   vzext_vf2(v4, v6);
   vse16_v(v4, dst);
   sub(len, len, tmp);
