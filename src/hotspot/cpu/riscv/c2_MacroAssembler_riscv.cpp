@@ -1871,15 +1871,20 @@ void C2_MacroAssembler::arrays_hashcode_v(Register ary, Register cnt, Register r
   addi(t1, t1, sizeof(jint));
   lw(pow31_highest, Address(t1, -1 * sizeof(jint)));
 
-  vsetvli(consumed, cnt, Assembler::e32, Assembler::m2);
+  // The coefficient table describes a complete stride. Using cnt as AVL
+  // could select a shorter VL when VLMAX < cnt < 2 * VLMAX.
+  mv(consumed, stride);
+  vsetvli(consumed, consumed, Assembler::e32, Assembler::m2);
   vle32_v(v_coeffs, t1); // 31^^(stride - 1) ... 31^^0
   vmv_v_i(v_sum, 0);
+  // sum(v_sum) now includes the initial hash. Each batch multiplies this
+  // contribution by 31^stride along with the accumulated element terms.
+  vmv_s_x(v_sum, result);
 
   bind(VEC_LOOP);
   arrays_hashcode_elload_v(v_src, v_tmp, ary, eltype);
   vmul_vv(v_src, v_src, v_coeffs);
   vmadd_vx(v_sum, pow31_highest, v_src);
-  mulw(result, result, pow31_highest);
   shift_left_add(ary, consumed, ary, elsize_shift, t0);
   subw(cnt, cnt, consumed);
   andi(t1, cnt, ~(stride - 1));
@@ -1887,8 +1892,7 @@ void C2_MacroAssembler::arrays_hashcode_v(Register ary, Register cnt, Register r
 
   vmv_s_x(v_tmp, x0);
   vredsum_vs(v_sum, v_sum, v_tmp);
-  vmv_x_s(t0, v_sum);
-  addw(result, result, t0);
+  vmv_x_s(result, v_sum);
   beqz(cnt, DONE);
 
   bind(SCALAR_TAIL);
