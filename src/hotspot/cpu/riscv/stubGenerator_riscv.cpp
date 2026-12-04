@@ -7827,6 +7827,183 @@ static const int64_t right_3_bits = right_n_bits(3);
   }
 
   // Poly1305, RFC 7539
+  // Fixed radix-26 carry/wrap. The folded sums are below 336 * 2^52;
+  // three sweeps leave every limb below 2^26, including a loose input h4.
+  void poly1305_rvv_carry(const Register* h, Register mask, Register carry) {
+    for (int sweep = 0; sweep < 3; sweep++) {
+      for (int i = 0; i < 4; i++) {
+        __ srli(carry, h[i], 26);
+        __ andr(h[i], h[i], mask);
+        __ add(h[i + 1], h[i + 1], carry);
+      }
+      __ srli(carry, h[4], 26);
+      __ andr(h[4], h[4], mask);
+      __ shift_left_add(carry, carry, carry, 2);
+      __ add(h[0], h[0], carry);
+    }
+  }
+
+  // A0..4=v1..5, R0..4=v6..10, 5R1..4=v11..14.
+  // Inputs use e32/m1, unsigned widening products use e64/EMUL=2.
+  // Reduction seed and destination are single registers, independent of LMUL.
+  void poly1305_rvv_multiply(int lanes, const Register* h) {
+    __ vwmulu_vv(v16, v1, v6);
+    __ vwmulu_vv(v18, v1, v7);
+    __ vwmulu_vv(v20, v1, v8);
+    __ vwmulu_vv(v22, v1, v9);
+    __ vwmulu_vv(v24, v1, v10);
+
+    __ vwmaccu_vv(v16, v2, v14);
+    __ vwmaccu_vv(v18, v2, v6);
+    __ vwmaccu_vv(v20, v2, v7);
+    __ vwmaccu_vv(v22, v2, v8);
+    __ vwmaccu_vv(v24, v2, v9);
+
+    __ vwmaccu_vv(v16, v3, v13);
+    __ vwmaccu_vv(v18, v3, v14);
+    __ vwmaccu_vv(v20, v3, v6);
+    __ vwmaccu_vv(v22, v3, v7);
+    __ vwmaccu_vv(v24, v3, v8);
+
+    __ vwmaccu_vv(v16, v4, v12);
+    __ vwmaccu_vv(v18, v4, v13);
+    __ vwmaccu_vv(v20, v4, v14);
+    __ vwmaccu_vv(v22, v4, v6);
+    __ vwmaccu_vv(v24, v4, v7);
+
+    __ vwmaccu_vv(v16, v5, v11);
+    __ vwmaccu_vv(v18, v5, v12);
+    __ vwmaccu_vv(v20, v5, v13);
+    __ vwmaccu_vv(v22, v5, v14);
+    __ vwmaccu_vv(v24, v5, v6);
+
+    // e64/m2 has the same VLMAX as e32/m1; preserve the exact lane count.
+    __ vsetivli(zr, lanes, Assembler::e64, Assembler::m2, Assembler::ma, Assembler::ta);
+    __ vmv_s_x(v15, zr);
+    for (int i = 0; i < 5; i++) {
+      __ vredsum_vs(v26, as_VectorRegister(16 + 2 * i), v15);
+      __ vmv_x_s(h[i], v26);
+    }
+    poly1305_rvv_carry(h, t5, t6);
+  }
+
+  // Process full fixed-size batches, then fall through to the original GPR
+  // implementation. No Java object changes or cross-call key cache are needed.
+  void poly1305_rvv_blocks() {
+    assert(UseRVV, "RVV required");
+    const int lanes = MIN2(8, (int)VM_Version::initial_vector_length() / 4);
+    assert(lanes >= 4, "RVV requires VLEN >= 128");
+    const int batch_bytes = lanes * 16;
+    const int row_bytes = 32;
+    const int saved_h = 9 * row_bytes;
+    const int frame_bytes = 336; // 288-byte SoA table, five jlongs, alignment
+    const Register h[] = {c_rarg4, c_rarg5, c_rarg6, c_rarg7, t3};
+    Label scalar, powers, powers_done, loop;
+
+    // Amortize preparation over at least two batches. This is an initial
+    // dispatch policy; the threshold needs measurement on the target CPU.
+    __ li(t0, batch_bytes * 2);
+    __ blt(c_rarg1, t0, scalar, /* is_far */ true);
+    __ subi(sp, sp, frame_bytes);
+    __ li(t5, (1 << 26) - 1);
+    for (int i = 0; i < 5; i++) {
+      __ ld(h[i], Address(c_rarg2, i * wordSize));
+    }
+    poly1305_rvv_carry(h, t5, t6);
+    for (int i = 0; i < 5; i++) {
+      __ sd(h[i], Address(sp, saved_h + i * wordSize));
+      __ ld(h[i], Address(c_rarg3, i * wordSize));
+    }
+
+    // The original clamped r stays resident while r^2..r^k are prepared
+    // with the same vector core at VL=1. Powers must never be re-clamped.
+    __ vsetivli(zr, 1, Assembler::e32, Assembler::m1, Assembler::ma, Assembler::ta);
+    for (int i = 0; i < 5; i++) {
+      __ vmv_v_x(as_VectorRegister(6 + i), h[i]);
+    }
+    for (int i = 1; i < 5; i++) {
+      __ vsll_vi(as_VectorRegister(10 + i), as_VectorRegister(6 + i), 2);
+      __ vadd_vv(as_VectorRegister(10 + i), as_VectorRegister(10 + i), as_VectorRegister(6 + i));
+    }
+    __ addi(t4, sp, (lanes - 1) * sizeof(jint));
+    __ li(t2, lanes);
+    __ bind(powers);
+    for (int i = 0; i < 5; i++) {
+      __ sw(h[i], Address(t4, i * row_bytes));
+    }
+    for (int i = 1; i < 5; i++) {
+      __ shift_left_add(t0, h[i], h[i], 2);
+      __ sw(t0, Address(t4, (4 + i) * row_bytes));
+    }
+    __ subi(t4, t4, sizeof(jint));
+    __ subi(t2, t2, 1);
+    __ beqz(t2, powers_done);
+    __ vsetivli(zr, 1, Assembler::e32, Assembler::m1, Assembler::ma, Assembler::ta);
+    for (int i = 0; i < 5; i++) {
+      __ vmv_v_x(as_VectorRegister(1 + i), h[i]);
+    }
+    poly1305_rvv_multiply(1, h);
+    __ j(powers);
+    __ bind(powers_done);
+
+    // SoA columns are r^k..r. Every complete batch reuses these coefficients.
+    __ vsetivli(zr, lanes, Assembler::e32, Assembler::m1, Assembler::mu, Assembler::ta);
+    for (int i = 0; i < 9; i++) {
+      __ addi(t0, sp, i * row_bytes);
+      __ vle32_v(as_VectorRegister(6 + i), t0);
+    }
+    for (int i = 0; i < 5; i++) {
+      __ ld(h[i], Address(sp, saved_h + i * wordSize));
+    }
+    __ vid_v(v0);
+    __ vmseq_vi(v0, v0, 0);
+    __ bind(loop);
+    __ vsetivli(zr, lanes, Assembler::e32, Assembler::m1, Assembler::mu, Assembler::ta);
+    __ li(t0, 16);
+    __ vlse32_v(v28, c_rarg0, t0);
+    for (int i = 1; i < 4; i++) {
+      __ addi(t1, c_rarg0, i * sizeof(jint));
+      __ vlse32_v(as_VectorRegister(28 + i), t1, t0);
+    }
+
+    // Decode four little-endian words into five radix-26 limbs.
+    __ vand_vx(v1, v28, t5);
+    __ vsrl_vi(v2, v28, 26);
+    __ vsll_vi(v15, v29, 6);
+    __ vor_vv(v2, v2, v15);
+    __ vand_vx(v2, v2, t5);
+    __ vsrl_vi(v3, v29, 20);
+    __ vsll_vi(v15, v30, 12);
+    __ vor_vv(v3, v3, v15);
+    __ vand_vx(v3, v3, t5);
+    __ vsrl_vi(v4, v30, 14);
+    __ vsll_vi(v15, v31, 18);
+    __ vor_vv(v4, v4, v15);
+    __ vand_vx(v4, v4, t5);
+    __ vsrl_vi(v5, v31, 8);
+    __ li(t1, 1 << 24); // full-block 2^128 term
+    __ vor_vx(v5, v5, t1);
+    for (int i = 0; i < 5; i++) {
+      // mu preserves all other message lanes; only lane zero receives h.
+      __ vadd_vx(as_VectorRegister(1 + i), as_VectorRegister(1 + i), h[i], Assembler::v0_t);
+    }
+    poly1305_rvv_multiply(lanes, h);
+    __ addi(c_rarg0, c_rarg0, batch_bytes);
+    __ subi(c_rarg1, c_rarg1, batch_bytes);
+    __ li(t0, batch_bytes);
+    __ bge(c_rarg1, t0, loop);
+
+    for (int i = 0; i < 5; i++) {
+      __ sd(h[i], Address(c_rarg2, i * wordSize));
+    }
+    // Erase key-derived stack data, including the saved accumulator.
+    for (int offset = 0; offset < frame_bytes; offset += wordSize) {
+      __ sd(zr, Address(sp, offset));
+    }
+    __ addi(sp, sp, frame_bytes);
+    __ bind(scalar);
+  }
+
   // void com.sun.crypto.provider.Poly1305.processMultipleBlocks(byte[] input, int offset, int length, long[] aLimbs, long[] rLimbs)
 
   // Arguments:
@@ -7852,6 +8029,10 @@ static const int64_t right_3_bits = right_n_bits(3);
     start = __ pc();
     __ enter();
     Label here;
+
+    if (UseRVV) {
+      poly1305_rvv_blocks();
+    }
 
     RegSet saved_regs = RegSet::range(x18, x21);
     RegSetIterator<Register> regs = (RegSet::range(x14, x31) - RegSet::range(x22, x27)).begin();

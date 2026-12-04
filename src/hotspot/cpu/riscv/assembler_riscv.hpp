@@ -2339,6 +2339,9 @@ enum VectorMask {
   INSN(vwmul_vv,    0b1010111, 0b010, 0b111011);
   INSN(vwmulu_vv,   0b1010111, 0b010, 0b111000);
 
+  // Vector Widening Unsigned Integer Multiply-Accumulate
+  INSN(vwmaccu_vv,  0b1010111, 0b010, 0b111100);
+
   // Vector Integer Min/Max Instructions
   INSN(vmax_vv,  0b1010111, 0b000, 0b000111);
   INSN(vmaxu_vv, 0b1010111, 0b000, 0b000110);
