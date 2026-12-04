@@ -47,8 +47,8 @@ public class Ed25519Operations extends EdECOperations {
     private final ExtendedHomogeneousPoint.Immutable basePoint;
 
     private static final BigInteger TWO = BigInteger.valueOf(2);
-    private static final BigInteger SEVEN = BigInteger.valueOf(7);
     private final BigInteger sizeMinus5;
+    private final ImmutableIntegerModuloP sqrtMinusOne;
 
     public Ed25519Operations(ImmutableIntegerModuloP d, BigInteger baseX,
                              BigInteger baseY) {
@@ -60,6 +60,9 @@ public class Ed25519Operations extends EdECOperations {
         ));
         this.sizeMinus5 =
             d.getField().getSize().subtract(BigInteger.valueOf(5));
+        BigInteger p = d.getField().getSize();
+        BigInteger exp = p.subtract(BigInteger.ONE).shiftRight(2);
+        this.sqrtMinusOne = d.getField().getElement(TWO.modPow(exp, p));
     }
 
     @Override
@@ -108,16 +111,17 @@ public class Ed25519Operations extends EdECOperations {
                                   int xLSB, IntegerModuloP y) throws T {
 
         IntegerFieldModuloP field = d.getField();
-        BigInteger p = field.getSize();
         ImmutableIntegerModuloP y2 = y.square();
         ImmutableIntegerModuloP u = y2.subtract(field.get1());
         MutableIntegerModuloP v = d.mutable().setProduct(y2)
             .setSum(field.get1());
 
-        MutableIntegerModuloP x =
-            u.mutable().setProduct(v.pow(BigInteger.valueOf(3)));
+        ImmutableIntegerModuloP v2 = v.square();
+        ImmutableIntegerModuloP v3 = v2.multiply(v);
+        ImmutableIntegerModuloP v7 = v3.square().multiply(v);
+        MutableIntegerModuloP x = u.mutable().setProduct(v3);
         ImmutableIntegerModuloP uv7pow =
-            u.multiply(v.pow(SEVEN)).pow(sizeMinus5.shiftRight(3));
+            u.multiply(v7).pow(sizeMinus5.shiftRight(3));
         x.setProduct(uv7pow);
 
         v.setProduct(x).setProduct(x);
@@ -126,9 +130,7 @@ public class Ed25519Operations extends EdECOperations {
         if (bigVX2.equals(u.asBigInteger())) {
             // do nothing---x is correct
         } else if (bigVX2.equals(u.additiveInverse().asBigInteger())) {
-            BigInteger exp = p.subtract(BigInteger.ONE).shiftRight(2);
-            IntegerModuloP twoPow = field.getElement(TWO.modPow(exp, p));
-            x.setProduct(twoPow);
+            x.setProduct(sqrtMinusOne);
         } else {
             throw exception.apply("Invalid point");
         }

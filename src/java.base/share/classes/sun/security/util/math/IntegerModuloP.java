@@ -26,6 +26,7 @@
 package sun.security.util.math;
 
 import sun.security.util.math.intpoly.IntegerPolynomialP256;
+import sun.security.util.math.intpoly.IntegerPolynomial25519;
 import sun.security.util.math.intpoly.P256OrderField;
 
 import java.math.BigInteger;
@@ -202,6 +203,10 @@ public interface IntegerModuloP {
      * @return the value of this^b
      */
     default ImmutableIntegerModuloP pow(BigInteger b) {
+        if (b.equals(Curve25519Power.POW_252_MINUS_3)
+                && getField().getSize().equals(IntegerPolynomial25519.MODULUS)) {
+            return Curve25519Power.pow252Minus3(this);
+        }
         //Default implementation is square and multiply
         MutableIntegerModuloP y = getField().get1().mutable();
         MutableIntegerModuloP x = mutable();
@@ -222,6 +227,8 @@ public interface IntegerModuloP {
                 return Secp256R1.instance;
             } else if (m.equals(P256OrderField.MODULUS)) {
                 return Secp256R1Field.instance;
+            } else if (m.equals(IntegerPolynomial25519.MODULUS)) {
+                return Curve25519.instance;
             } else {
                 return new Default(m);
             }
@@ -233,6 +240,15 @@ public interface IntegerModuloP {
          * @return the multiplicative inverse (1 / imp)
          */
         ImmutableIntegerModuloP inverse(IntegerModuloP imp);
+
+        final class Curve25519 implements MultiplicativeInverser {
+            private static final Curve25519 instance = new Curve25519();
+
+            @Override
+            public ImmutableIntegerModuloP inverse(IntegerModuloP imp) {
+                return Curve25519Power.inverse(imp);
+            }
+        }
 
         final class Default implements MultiplicativeInverser {
             private final BigInteger b;
