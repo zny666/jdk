@@ -148,7 +148,150 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
 
     @Override
     protected void square(long[] a, long[] r) {
-        mult(a, a, r);
+        // Symmetry needs only 15 wide products, rather than the 25 in mult.
+        // Split each product before doubling so no 64-bit product bits are lost.
+        long a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4];
+        long lo, hi;
+        lo = a0 * a0;
+        hi = Math.unsignedMultiplyHigh(a0, a0) << 12 | (lo >>> 52);
+        long c0 = lo & LIMB_MASK, c1 = hi;
+        lo = a0 * a1;
+        hi = Math.unsignedMultiplyHigh(a0, a1) << 12 | (lo >>> 52);
+        c1 += (lo & LIMB_MASK) << 1;
+        long c2 = hi << 1;
+        lo = a0 * a2;
+        hi = Math.unsignedMultiplyHigh(a0, a2) << 12 | (lo >>> 52);
+        c2 += (lo & LIMB_MASK) << 1;
+        long c3 = hi << 1;
+        lo = a0 * a3;
+        hi = Math.unsignedMultiplyHigh(a0, a3) << 12 | (lo >>> 52);
+        c3 += (lo & LIMB_MASK) << 1;
+        long c4 = hi << 1;
+        lo = a0 * a4;
+        hi = Math.unsignedMultiplyHigh(a0, a4) << 12 | (lo >>> 52);
+        c4 += (lo & LIMB_MASK) << 1;
+        long c5 = hi << 1;
+        lo = a1 * a1;
+        hi = Math.unsignedMultiplyHigh(a1, a1) << 12 | (lo >>> 52);
+        c2 += lo & LIMB_MASK;
+        c3 += hi;
+        lo = a1 * a2;
+        hi = Math.unsignedMultiplyHigh(a1, a2) << 12 | (lo >>> 52);
+        c3 += (lo & LIMB_MASK) << 1;
+        c4 += hi << 1;
+        lo = a1 * a3;
+        hi = Math.unsignedMultiplyHigh(a1, a3) << 12 | (lo >>> 52);
+        c4 += (lo & LIMB_MASK) << 1;
+        c5 += hi << 1;
+        lo = a1 * a4;
+        hi = Math.unsignedMultiplyHigh(a1, a4) << 12 | (lo >>> 52);
+        c5 += (lo & LIMB_MASK) << 1;
+        long c6 = hi << 1;
+        lo = a2 * a2;
+        hi = Math.unsignedMultiplyHigh(a2, a2) << 12 | (lo >>> 52);
+        c4 += lo & LIMB_MASK;
+        c5 += hi;
+        lo = a2 * a3;
+        hi = Math.unsignedMultiplyHigh(a2, a3) << 12 | (lo >>> 52);
+        c5 += (lo & LIMB_MASK) << 1;
+        c6 += hi << 1;
+        lo = a2 * a4;
+        hi = Math.unsignedMultiplyHigh(a2, a4) << 12 | (lo >>> 52);
+        c6 += (lo & LIMB_MASK) << 1;
+        long c7 = hi << 1;
+        lo = a3 * a3;
+        hi = Math.unsignedMultiplyHigh(a3, a3) << 12 | (lo >>> 52);
+        c6 += lo & LIMB_MASK;
+        c7 += hi;
+        lo = a3 * a4;
+        hi = Math.unsignedMultiplyHigh(a3, a4) << 12 | (lo >>> 52);
+        c7 += (lo & LIMB_MASK) << 1;
+        long c8 = hi << 1;
+        lo = a4 * a4;
+        hi = Math.unsignedMultiplyHigh(a4, a4) << 12 | (lo >>> 52);
+        c8 += lo & LIMB_MASK;
+        long c9 = hi;
+
+        // p[0] = B - 1: cancelling a column adds n and its carry to
+        // the next column. p[2] = 0 and p[3] = 2^36 need no products.
+        long n = c0 & LIMB_MASK;
+        c1 += n + (c0 >>> 52);
+        lo = n * modulus[1];
+        c1 += lo & LIMB_MASK;
+        c2 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c3 += (n << 36) & LIMB_MASK;
+        c4 += n >>> 16;
+        lo = n * modulus[4];
+        c4 += lo & LIMB_MASK;
+        c5 += Math.unsignedMultiplyHigh(n, modulus[4]) << 12 | (lo >>> 52);
+
+        n = c1 & LIMB_MASK;
+        c2 += n + (c1 >>> 52);
+        lo = n * modulus[1];
+        c2 += lo & LIMB_MASK;
+        c3 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c4 += (n << 36) & LIMB_MASK;
+        c5 += n >>> 16;
+        lo = n * modulus[4];
+        c5 += lo & LIMB_MASK;
+        c6 += Math.unsignedMultiplyHigh(n, modulus[4]) << 12 | (lo >>> 52);
+
+        n = c2 & LIMB_MASK;
+        c3 += n + (c2 >>> 52);
+        lo = n * modulus[1];
+        c3 += lo & LIMB_MASK;
+        c4 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c5 += (n << 36) & LIMB_MASK;
+        c6 += n >>> 16;
+        lo = n * modulus[4];
+        c6 += lo & LIMB_MASK;
+        c7 += Math.unsignedMultiplyHigh(n, modulus[4]) << 12 | (lo >>> 52);
+
+        n = c3 & LIMB_MASK;
+        c4 += n + (c3 >>> 52);
+        lo = n * modulus[1];
+        c4 += lo & LIMB_MASK;
+        c5 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c6 += (n << 36) & LIMB_MASK;
+        c7 += n >>> 16;
+        lo = n * modulus[4];
+        c7 += lo & LIMB_MASK;
+        c8 += Math.unsignedMultiplyHigh(n, modulus[4]) << 12 | (lo >>> 52);
+
+        n = c4 & LIMB_MASK;
+        c5 += n + (c4 >>> 52);
+        lo = n * modulus[1];
+        c5 += lo & LIMB_MASK;
+        c6 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c7 += (n << 36) & LIMB_MASK;
+        c8 += n >>> 16;
+        lo = n * modulus[4];
+        c8 += lo & LIMB_MASK;
+        c9 += Math.unsignedMultiplyHigh(n, modulus[4]) << 12 | (lo >>> 52);
+
+        c6 += c5 >>> 52;
+        c7 += c6 >>> 52;
+        c8 += c7 >>> 52;
+        c9 += c8 >>> 52;
+        c5 &= LIMB_MASK;
+        c6 &= LIMB_MASK;
+        c7 &= LIMB_MASK;
+        c8 &= LIMB_MASK;
+        c0 = c5 - modulus[0];
+        c1 = c6 - modulus[1] + (c0 >> 52);
+        c0 &= LIMB_MASK;
+        c2 = c7 + (c1 >> 52);
+        c1 &= LIMB_MASK;
+        c3 = c8 - modulus[3] + (c2 >> 52);
+        c2 &= LIMB_MASK;
+        c4 = c9 - modulus[4] + (c3 >> 52);
+        c3 &= LIMB_MASK;
+        long mask = c4 >> 63;
+        r[0] = (c5 & mask) | (c0 & ~mask);
+        r[1] = (c6 & mask) | (c1 & ~mask);
+        r[2] = (c7 & mask) | (c2 & ~mask);
+        r[3] = (c8 & mask) | (c3 & ~mask);
+        r[4] = (c9 & mask) | (c4 & ~mask);
     }
 
 
@@ -210,9 +353,8 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
         n1 &= LIMB_MASK;
         n2 = 0;
         nn2 = 0;
-        n3 = n * modulus[3];
-        nn3 = Math.unsignedMultiplyHigh(n, modulus[3]) << shift1 | (n3 >>> shift2);
-        n3 &= LIMB_MASK;
+        n3 = (n << 36) & LIMB_MASK;
+        nn3 = n >>> 16;
         n4 = n * modulus[4];
         nn4 = Math.unsignedMultiplyHigh(n, modulus[4]) << shift1 | (n4 >>> shift2);
         n4 &= LIMB_MASK;
@@ -257,9 +399,8 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
         n1 = n * modulus[1];
         dd1 += Math.unsignedMultiplyHigh(n, modulus[1]) << shift1 | (n1 >>> shift2);
         d1 += n1 & LIMB_MASK;
-        n3 = n * modulus[3];
-        dd3 += Math.unsignedMultiplyHigh(n, modulus[3]) << shift1 | (n3 >>> shift2);
-        d3 += n3 & LIMB_MASK;
+        dd3 += n >>> 16;
+        d3 += (n << 36) & LIMB_MASK;
         n4 = n * modulus[4];
         dd4 += Math.unsignedMultiplyHigh(n, modulus[4]) << shift1 | (n4 >>> shift2);
         d4 += n4 & LIMB_MASK;
@@ -295,9 +436,8 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
         n1 = n * modulus[1];
         dd1 += Math.unsignedMultiplyHigh(n, modulus[1]) << shift1 | (n1 >>> shift2);
         d1 += n1 & LIMB_MASK;
-        n3 = n * modulus[3];
-        dd3 += Math.unsignedMultiplyHigh(n, modulus[3]) << shift1 | (n3 >>> shift2);
-        d3 += n3 & LIMB_MASK;
+        dd3 += n >>> 16;
+        d3 += (n << 36) & LIMB_MASK;
         n4 = n * modulus[4];
         dd4 += Math.unsignedMultiplyHigh(n, modulus[4]) << shift1 | (n4 >>> shift2);
         d4 += n4 & LIMB_MASK;
@@ -333,9 +473,8 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
         n1 = n * modulus[1];
         dd1 += Math.unsignedMultiplyHigh(n, modulus[1]) << shift1 | (n1 >>> shift2);
         d1 += n1 & LIMB_MASK;
-        n3 = n * modulus[3];
-        dd3 += Math.unsignedMultiplyHigh(n, modulus[3]) << shift1 | (n3 >>> shift2);
-        d3 += n3 & LIMB_MASK;
+        dd3 += n >>> 16;
+        d3 += (n << 36) & LIMB_MASK;
         n4 = n * modulus[4];
         dd4 += Math.unsignedMultiplyHigh(n, modulus[4]) << shift1 | (n4 >>> shift2);
         d4 += n4 & LIMB_MASK;
@@ -371,9 +510,8 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
         n1 = n * modulus[1];
         dd1 += Math.unsignedMultiplyHigh(n, modulus[1]) << shift1 | (n1 >>> shift2);
         d1 += n1 & LIMB_MASK;
-        n3 = n * modulus[3];
-        dd3 += Math.unsignedMultiplyHigh(n, modulus[3]) << shift1 | (n3 >>> shift2);
-        d3 += n3 & LIMB_MASK;
+        dd3 += n >>> 16;
+        d3 += (n << 36) & LIMB_MASK;
         n4 = n * modulus[4];
         dd4 += Math.unsignedMultiplyHigh(n, modulus[4]) << shift1 | (n4 >>> shift2);
         d4 += n4 & LIMB_MASK;
