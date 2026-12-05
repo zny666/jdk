@@ -1848,16 +1848,18 @@ void C2_MacroAssembler::arrays_hashcode_v(Register ary, Register cnt, Register r
   }
 
   const Register pow31_highest = tmp1;
+  const Register pow31_pair    = tmp2;
   const Register ary_end       = tmp2;
   const Register consumed      = tmp3;
 
   const VectorRegister v_sum    = v2;
   const VectorRegister v_src    = v4;
   const VectorRegister v_coeffs = v6;
-  const VectorRegister v_tmp    = v8;
+  const VectorRegister v_sum_b  = v8;
+  const VectorRegister v_tmp    = v10;
 
   const address adr_pows31 = StubRoutines::riscv::arrays_hashcode_powers_of_31();
-  Label VEC_LOOP, DONE, SCALAR_TAIL, SCALAR_TAIL_LOOP;
+  Label PAIR_LOOP, VEC_LOOP, VEC_REDUCE, DONE, SCALAR_TAIL, SCALAR_TAIL_LOOP;
 
   // NB: at this point (a) 'result' already has some value,
   // (b) 'cnt' is not 0 or 1, see java code for details.
@@ -1881,6 +1883,30 @@ void C2_MacroAssembler::arrays_hashcode_v(Register ary, Register cnt, Register r
   // contribution by 31^stride along with the accumulated element terms.
   vmv_s_x(v_sum, result);
 
+  mv(t0, 8 * stride);
+  blt(cnt, t0, VEC_LOOP);
+  // A = 0, B = seed; pairs update A = q^2*A + X, B = q^2*B + Y, then merge q*A + B.
+  mulw(pow31_pair, pow31_highest, pow31_highest);
+  vmv_v_v(v_sum_b, v_sum);
+  vmv_v_i(v_sum, 0);
+
+  bind(PAIR_LOOP);
+  arrays_hashcode_elload_v(v_src, v_tmp, ary, eltype);
+  vmul_vv(v_src, v_src, v_coeffs);
+  vmadd_vx(v_sum, pow31_pair, v_src);
+  shift_left_add(ary, consumed, ary, elsize_shift, t0);
+  arrays_hashcode_elload_v(v_src, v_tmp, ary, eltype);
+  vmul_vv(v_src, v_src, v_coeffs);
+  vmadd_vx(v_sum_b, pow31_pair, v_src);
+  shift_left_add(ary, consumed, ary, elsize_shift, t0);
+  slli(t1, consumed, 1);
+  subw(cnt, cnt, t1);
+  bge(cnt, t1, PAIR_LOOP);
+
+  vmadd_vx(v_sum, pow31_highest, v_sum_b);
+  andi(t1, cnt, ~(stride - 1));
+  beqz(t1, VEC_REDUCE);
+
   bind(VEC_LOOP);
   arrays_hashcode_elload_v(v_src, v_tmp, ary, eltype);
   vmul_vv(v_src, v_src, v_coeffs);
@@ -1890,6 +1916,7 @@ void C2_MacroAssembler::arrays_hashcode_v(Register ary, Register cnt, Register r
   andi(t1, cnt, ~(stride - 1));
   bnez(t1, VEC_LOOP);
 
+  bind(VEC_REDUCE);
   vmv_s_x(v_tmp, x0);
   vredsum_vs(v_sum, v_sum, v_tmp);
   vmv_x_s(result, v_sum);
