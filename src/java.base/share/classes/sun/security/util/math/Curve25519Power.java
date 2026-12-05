@@ -59,9 +59,12 @@ final class Curve25519Power {
         MutableIntegerModuloP t1 = t0.mutable();
         square(t1, 2).setProduct(z);                       // z^9
         MutableIntegerModuloP t2 = t1.mutable().setProduct(t0); // z^11
-        ImmutableIntegerModuloP z11 = t2.fixed();
+        ImmutableIntegerModuloP z11 = inverse ? t2.fixed() : null;
 
-        t0.setValue(t2).setSquare().setProduct(t1);         // 2^5 - 1
+        t2.setSquare().setProduct(t1);                    // 2^5 - 1
+        MutableIntegerModuloP spare = t0;
+        t0 = t2;
+        t2 = spare;
         t1.setValue(t0);
         square(t1, 5).setProduct(t0);                      // 2^10 - 1
         t0.setValue(t1);
