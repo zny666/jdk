@@ -3084,24 +3084,20 @@ void C2_MacroAssembler::encode_iso_array_v(Register src, Register dst, Register 
 
   BLOCK_COMMENT("encode_iso_array_v {");
   mv(result, 0);
+  beqz(len, done);
 
   bind(loop);
-  // Little-endian UTF16: v2 contains low bytes, v3 contains high bytes.
-  // e8/m1 has the same character capacity as the previous e16/m2.
-  vsetvli(t0, len, Assembler::e8, Assembler::m1);
-  vle8_v(v2, src, Assembler::unmasked, Assembler::g2);
-  vmsne_vi(v1, v3, 0);
-  if (ascii) {
-    vmslt_vx(v0, v2, zr); // A low byte >= 128 is negative as an e8 value.
-    vmor_mm(v1, v1, v0);
-  }
+  mv(tmp, ascii ? 0x7f : 0xff);
+  vsetvli(t0, len, Assembler::e16, Assembler::m2);
+  vle16_v(v2, src);
+  vmsgtu_vx(v1, v2, tmp);
   vfirst_m(tmp, v1);
-  vmsbf_m(v0, v1);
-  // Store only the prefix before the first unencodable character.
-  vse8_v(v2, dst, Assembler::v0_t);
-
-  // fail if char > 0x7f/0xff
   bgez(tmp, fail);
+
+  // e8/m1 preserves the loaded character count from e16/m2.
+  vsetvli(zr, t0, Assembler::e8, Assembler::m1);
+  vnsrl_wi(v1, v2, 0);
+  vse8_v(v1, dst);
   add(result, result, t0);
   add(dst, dst, t0);
   sub(len, len, t0);
@@ -3110,6 +3106,11 @@ void C2_MacroAssembler::encode_iso_array_v(Register src, Register dst, Register 
   j(done);
 
   bind(fail);
+  beqz(tmp, done);
+  // Limit stores to the prefix before the first unencodable character.
+  vsetvli(zr, tmp, Assembler::e8, Assembler::m1);
+  vnsrl_wi(v1, v2, 0);
+  vse8_v(v1, dst);
   add(result, result, tmp);
 
   bind(done);
