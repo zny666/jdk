@@ -5979,19 +5979,23 @@ class StubGenerator: public StubCodeGenerator {
 
       VectorRegister rotation_regs[] = {vW0, vW1, vW2, vW3};
       int rot_pos = 0;
+      if (resident) {
+        __ vadd_vv(vTmp0, v1, vW0);
+      }
       // Quad-round #0 (+0, vW0->vW1->vW2->vW3) ... #11 (+3, vW3->vW0->vW1->vW2)
       const int qr_end = vset_sew == Assembler::e32 ? 12 : 16;
       for (int i = 0; i < qr_end; i++) {
         if (resident) {
+          VectorRegister sum = (i & 1) == 0 ? vTmp0 : vTmp1;
+          VectorRegister next_sum = (i & 1) == 0 ? vTmp1 : vTmp0;
           VectorRegister w0 = rotation_regs[(rot_pos + 0) & 3];
-          __ vadd_vv(vTmp0, as_VectorRegister(i + 1), w0);
-          __ vmerge_vvm(vTmp1, rotation_regs[(rot_pos + 2) & 3],
-                       rotation_regs[(rot_pos + 1) & 3]);
-          // The schedule is independent of the compression state; interleave
-          // it between the two dependent half-round instructions.
-          __ vsha2cl_vv(vState1, vState0, vTmp0);
-          __ vsha2ms_vv(w0, vTmp1, rotation_regs[(rot_pos + 3) & 3]);
-          __ vsha2ch_vv(vState0, vState1, vTmp0);
+          VectorRegister w1 = rotation_regs[(rot_pos + 1) & 3];
+          __ vmerge_vvm(next_sum, rotation_regs[(rot_pos + 2) & 3], w1);
+          __ vsha2cl_vv(vState1, vState0, sum);
+          __ vsha2ms_vv(w0, next_sum, rotation_regs[(rot_pos + 3) & 3]);
+          // The merge scratch is dead; w1 still holds the next quad-round's words.
+          __ vadd_vv(next_sum, as_VectorRegister(i + 2), w1);
+          __ vsha2ch_vv(vState0, vState1, sum);
         } else {
           sha2_quad_round(vset_sew,
                      rotation_regs[(rot_pos + 0) & 0x3],
@@ -6009,10 +6013,14 @@ class StubGenerator: public StubCodeGenerator {
       const int qr_c_end = qr_end + 4;
       for (int i = qr_end; i < qr_c_end; i++) {
         if (resident) {
-          VectorRegister k = as_VectorRegister(i == 19 ? 31 : i + 1);
-          __ vadd_vv(vTmp0, k, rotation_regs[(rot_pos + 0) & 3]);
-          __ vsha2cl_vv(vState1, vState0, vTmp0);
-          __ vsha2ch_vv(vState0, vState1, vTmp0);
+          VectorRegister sum = (i & 1) == 0 ? vTmp0 : vTmp1;
+          VectorRegister next_sum = (i & 1) == 0 ? vTmp1 : vTmp0;
+          __ vsha2cl_vv(vState1, vState0, sum);
+          if (i + 1 < qr_c_end) {
+            VectorRegister next_k = as_VectorRegister(i + 1 == 19 ? 31 : i + 2);
+            __ vadd_vv(next_sum, next_k, rotation_regs[(rot_pos + 1) & 3]);
+          }
+          __ vsha2ch_vv(vState0, vState1, sum);
         } else {
           sha2_quad_round(vset_sew,
                      rotation_regs[(rot_pos + 0) & 0x3],
