@@ -7032,7 +7032,7 @@ class StubGenerator: public StubCodeGenerator {
       Register stepDst   = isURL;
 
       const bool register_table = VM_Version::initial_vector_length() >= 32;
-      __ mv(size, register_table ? 24 : MaxVectorSize * 3);
+      __ mv(size, register_table ? 48 : MaxVectorSize * 3);
       __ blt(length, size, ProcessScalar);
 
       if (register_table) {
