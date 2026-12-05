@@ -4843,6 +4843,24 @@ class StubGenerator: public StubCodeGenerator {
       bind(end);
     }
 
+    // count is the number of single steps, not pairs.
+    template <typename T>
+    void unroll_pair(Register count, T single, T pair) {
+      Label loop, end;
+      beqz(count, end);
+      test_bit(t0, count, 0);
+      beqz(t0, loop);
+      (this->*single)();
+      subi(count, count, 1);
+      beqz(count, end);
+      align(16);
+      bind(loop);
+      (this->*pair)();
+      subi(count, count, 2);
+      bgtz(count, loop);
+      bind(end);
+    }
+
     template <typename T>
     void unroll_2(Register count, T block, Register d, Register s, Register tmp) {
       Label loop, end, odd;
@@ -4920,6 +4938,35 @@ class StubGenerator: public StubCodeGenerator {
       subi(Pn, Pn, wordSize);
       ld(Rn, Address(Pn));
       acc(Rhi_ab, Rlo_ab, tmp0, tmp1, tmp2);
+    }
+
+    template <bool squaring>
+    void step_pair() {
+      block_comment(squaring ? "step_pair_squaring" : "step_pair");
+      // Emit two steps with fixed bases, then advance all four pointers.
+      // Multiply accumulates mn(prev), ab(first), mn(first), ab(second), leaving
+      // mn(second) pending and the next operands loaded, just as step(); step().
+      // Squaring accumulates each ab twice before moving to the next step.
+      for (int offset = wordSize; offset <= 2 * wordSize; offset += wordSize) {
+        mulhu(Rhi_ab, Ra, Rb);
+        mul(Rlo_ab, Ra, Rb);
+        ld(Ra, Address(Pa, offset));
+        ld(Rb, Address(Pb, -offset));
+        acc(Rhi_mn, Rlo_mn, tmp0, tmp1, tmp2);
+        mulhu(Rhi_mn, Rm, Rn);
+        mul(Rlo_mn, Rm, Rn);
+        ld(Rm, Address(Pm, offset));
+        ld(Rn, Address(Pn, -offset));
+        acc(Rhi_ab, Rlo_ab, tmp0, tmp1, tmp2);
+        if (squaring) {
+          // Repeat this ab before the next half-pair overwrites it.
+          acc(Rhi_ab, Rlo_ab, tmp0, tmp1, tmp2);
+        }
+      }
+      addi(Pa, Pa, 2 * wordSize);
+      subi(Pb, Pb, 2 * wordSize);
+      addi(Pm, Pm, 2 * wordSize);
+      subi(Pn, Pn, 2 * wordSize);
     }
 
     void post1() {
@@ -5271,7 +5318,8 @@ class StubGenerator: public StubCodeGenerator {
 
         block_comment("  for (j = i; j; j--) {"); {
           mv(Rj, Ri);
-          unroll_2(Rj, &MontgomeryMultiplyGenerator::step);
+          unroll_pair(Rj, &MontgomeryMultiplyGenerator::step,
+                      &MontgomeryMultiplyGenerator::step_pair<false>);
         } block_comment("  } // j");
 
         post1();
@@ -5294,7 +5342,8 @@ class StubGenerator: public StubCodeGenerator {
           slliw(Rj, Rlen, 1);
           subw(Rj, Rj, Ri);
           subiw(Rj, Rj, 1);
-          unroll_2(Rj, &MontgomeryMultiplyGenerator::step);
+          unroll_pair(Rj, &MontgomeryMultiplyGenerator::step,
+                      &MontgomeryMultiplyGenerator::step_pair<false>);
         } block_comment("  } // j");
 
         post2(Ri, Rlen);
@@ -5379,7 +5428,8 @@ class StubGenerator: public StubCodeGenerator {
         block_comment("for (j = (i+1)/2; j; j--) {"); {
           addi(Rj, Ri, 1);
           srliw(Rj, Rj, 1);
-          unroll_2(Rj, &MontgomeryMultiplyGenerator::step_squaring);
+          unroll_pair(Rj, &MontgomeryMultiplyGenerator::step_squaring,
+                      &MontgomeryMultiplyGenerator::step_pair<true>);
         } block_comment("  } // j");
 
         last_squaring(Ri);
@@ -5411,7 +5461,8 @@ class StubGenerator: public StubCodeGenerator {
           sub(Rj, Rj, Ri);
           subi(Rj, Rj, 1);
           srliw(Rj, Rj, 1);
-          unroll_2(Rj, &MontgomeryMultiplyGenerator::step_squaring);
+          unroll_pair(Rj, &MontgomeryMultiplyGenerator::step_squaring,
+                      &MontgomeryMultiplyGenerator::step_pair<true>);
         } block_comment("  } // j");
 
         last_squaring(Ri);
