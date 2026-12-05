@@ -2473,6 +2473,7 @@ void MacroAssembler::kernel_crc32_vclmul_fold_vectorsize_32(Register crc, Regist
   vmv_s_x(v24, crc);
   vsetivli(zr, N, Assembler::e64, Assembler::m4, Assembler::mu, Assembler::tu);
   vxor_vv(v4, v4, v24);
+  vmand_mm(v0, v2, v2);
 
   Label L_128_bytes_loop;
   j(L_128_bytes_loop);
@@ -2496,17 +2497,14 @@ void MacroAssembler::kernel_crc32_vclmul_fold_vectorsize_32(Register crc, Regist
     add(buf, buf, step);
     // lows
     vslidedown_vi(v20, v12, 1);
-    vmand_mm(v0, v2, v2);
-    vxor_vv(v12, v12, v20, v0_t);
-    // with buf data
-    vxor_vv(v4, v4, v12, v0_t);
+    vxor_vv(v12, v12, v20);
 
     // highs
     vslideup_vi(v24, v16, 1);
-    vmand_mm(v0, v1, v1);
-    vxor_vv(v16, v16, v24, v0_t);
+    vxor_vv(v16, v16, v24);
+    vmerge_vvm(v12, v16, v12);
     // with buf data
-    vxor_vv(v4, v4, v16, v0_t);
+    vxor_vv(v4, v4, v12);
   }
   sub(len, len, step);
   bge(len, step, L_128_bytes_loop);
