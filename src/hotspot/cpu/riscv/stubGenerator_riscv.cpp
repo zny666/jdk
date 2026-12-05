@@ -7829,7 +7829,8 @@ static const int64_t right_3_bits = right_n_bits(3);
   // Poly1305, RFC 7539
   // Fixed radix-26 carry/wrap. The folded sums are below 336 * 2^52;
   // three sweeps leave every limb below 2^26, including a loose input h4.
-  void poly1305_rvv_carry(const Register* h, Register mask, Register carry) {
+  void poly1305_rvv_carry(const Register* h, Register mask, Register carry, Register tmp) {
+    assert_different_registers(mask, carry, tmp, h[0], h[1], h[2], h[3], h[4]);
     for (int sweep = 0; sweep < 3; sweep++) {
       for (int i = 0; i < 4; i++) {
         __ srli(carry, h[i], 26);
@@ -7838,7 +7839,7 @@ static const int64_t right_3_bits = right_n_bits(3);
       }
       __ srli(carry, h[4], 26);
       __ andr(h[4], h[4], mask);
-      __ shift_left_add(carry, carry, carry, 2);
+      __ shift_left_add(carry, carry, carry, 2, tmp);
       __ add(h[0], h[0], carry);
     }
   }
@@ -7884,7 +7885,7 @@ static const int64_t right_3_bits = right_n_bits(3);
       __ vredsum_vs(v26, as_VectorRegister(16 + 2 * i), v15);
       __ vmv_x_s(h[i], v26);
     }
-    poly1305_rvv_carry(h, t5, t6);
+    poly1305_rvv_carry(h, t5, t6, t0);
   }
 
   // Process full fixed-size batches, then fall through to the original GPR
@@ -7909,7 +7910,7 @@ static const int64_t right_3_bits = right_n_bits(3);
     for (int i = 0; i < 5; i++) {
       __ ld(h[i], Address(c_rarg2, i * wordSize));
     }
-    poly1305_rvv_carry(h, t5, t6);
+    poly1305_rvv_carry(h, t5, t6, t0);
     for (int i = 0; i < 5; i++) {
       __ sd(h[i], Address(sp, saved_h + i * wordSize));
       __ ld(h[i], Address(c_rarg3, i * wordSize));
