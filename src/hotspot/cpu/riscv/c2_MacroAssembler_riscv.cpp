@@ -3003,16 +3003,15 @@ void C2_MacroAssembler::string_compare_v(Register str1, Register str2, Register 
   } else { // LU or UL
     Register strL = encLU ? str1 : str2;
     Register strU = encLU ? str2 : str1;
-    VectorRegister vstr1 = encLU ? v8 : v4;
-    VectorRegister vstr2 = encLU ? v4 : v8;
 
     bind(loop);
     vsetvli(tmp1, cnt2, Assembler::e16, Assembler::m4);
-    // EEW=8 gives EMUL=2 while retaining the e16/m4 character count.
-    vle8_v(vstr1, strL);
-    vzext_vf2(vstr2, vstr1);
-    vle16_v(vstr1, strU);
-    vmsne_vv(v4, vstr2, vstr1);
+    // EEW=8 gives EMUL=2; v6:m2 is the high half of v4:m4.
+    // Load Unicode into the independent v8:m4 group before widening.
+    vle8_v(v6, strL);
+    vle16_v(v8, strU);
+    vzext_vf2(v4, v6);
+    vmsne_vv(v4, v4, v8);
     vfirst_m(tmp2, v4);
     bgez(tmp2, DIFFERENCE);
     sub(cnt2, cnt2, tmp1);
@@ -3036,13 +3035,23 @@ void C2_MacroAssembler::string_compare_v(Register str1, Register str2, Register 
 }
 
 void C2_MacroAssembler::byte_array_inflate_v(Register src, Register dst, Register len, Register tmp) {
-  Label loop;
+  Label loop, done;
   assert_different_registers(src, dst, len, tmp, t0);
 
   BLOCK_COMMENT("byte_array_inflate_v {");
-  bind(loop);
   // Both the narrow load and the widening operation use the same VL.
   // v6:m2 occupies the high half of the widening destination v4:m4.
+  // Peel the first batch to skip address updates for a single batch.
+  vsetvli(tmp, len, Assembler::e16, Assembler::m4);
+  vle8_v(v6, src);
+  vzext_vf2(v4, v6);
+  vse16_v(v4, dst);
+  sub(len, len, tmp);
+  beqz(len, done);
+  add(src, src, tmp);
+  shift_left_add(dst, tmp, dst, 1, tmp);
+
+  bind(loop);
   vsetvli(tmp, len, Assembler::e16, Assembler::m4);
   vle8_v(v6, src);
   vzext_vf2(v4, v6);
@@ -3051,6 +3060,7 @@ void C2_MacroAssembler::byte_array_inflate_v(Register src, Register dst, Registe
   add(src, src, tmp);
   shift_left_add(dst, tmp, dst, 1, tmp);
   bnez(len, loop);
+  bind(done);
   BLOCK_COMMENT("} byte_array_inflate_v");
 }
 
