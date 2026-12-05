@@ -7024,7 +7024,7 @@ class StubGenerator: public StubCodeGenerator {
 
     // vector version
     if (UseRVV) {
-      Label ProcessM2, ProcessM1, ProcessScalar;
+      Label ProcessM2, ProcessM2Tail, ProcessM1, ProcessScalar;
 
       Register size      = soff;
       Register stepSrcM1 = send;
@@ -7032,6 +7032,15 @@ class StubGenerator: public StubCodeGenerator {
       Register stepDst   = isURL;
 
       const bool register_table = VM_Version::initial_vector_length() >= 32;
+      __ mv(size, register_table ? 24 : MaxVectorSize * 3);
+      __ blt(length, size, ProcessScalar);
+
+      if (register_table) {
+        __ mv(size, 64);
+        __ vsetvli(zr, size, Assembler::e8, Assembler::m2);
+        __ vle8_v(v24, codec);
+      }
+
       __ mv(t0, 16);
       __ mv(t1, 4);
       __ mv(t2, 63);
@@ -7041,14 +7050,7 @@ class StubGenerator: public StubCodeGenerator {
       __ slli(stepSrcM2, stepSrcM1, 1);
       __ mv(stepDst, MaxVectorSize * 2 * 4);
 
-      __ blt(length, stepSrcM2, ProcessM1);
-
-      if (register_table) {
-        __ mv(t0, 64);
-        __ vsetvli(zr, t0, Assembler::e8, Assembler::m2);
-        __ vle8_v(v24, codec);
-        __ mv(t0, 16);
-      }
+      __ blt(length, stepSrcM2, register_table ? ProcessM2Tail : ProcessM1);
 
       __ BIND(ProcessM2);
       base64_vector_encode_round(src, dst, codec,
@@ -7061,18 +7063,31 @@ class StubGenerator: public StubCodeGenerator {
       __ sub(length, length, stepSrcM2);
       __ bge(length, stepSrcM2, ProcessM2);
 
-      __ BIND(ProcessM1);
-      __ blt(length, stepSrcM1, ProcessScalar);
+      if (register_table) {
+        __ BIND(ProcessM2Tail);
+        __ mv(stepSrcM1, 3);
+        __ blt(length, stepSrcM1, Exit);
 
-      __ srli(size, size, 1);
-      __ srli(stepDst, stepDst, 1);
-      base64_vector_encode_round(src, dst, codec,
-                    size, stepSrcM1, stepDst,
-                    v1, v2, v3,         // inputs
-                    v4, v5, v6, v7,     // indexes
-                    v8, v9, v10, v11,   // outputs
-                    Assembler::m1, false);
-      __ sub(length, length, stepSrcM1);
+        // encode0 supplies length = 3*q, q < 2^31, so mulw by 0xAAAAAAAB divides exactly.
+        __ mv(size, -1431655765);
+        __ mulw(size, length, size);
+        __ mv(stepSrcM2, length);
+        __ slli(stepDst, size, 2);
+        __ j(ProcessM2);
+      } else {
+        __ BIND(ProcessM1);
+        __ blt(length, stepSrcM1, ProcessScalar);
+
+        __ srli(size, size, 1);
+        __ srli(stepDst, stepDst, 1);
+        base64_vector_encode_round(src, dst, codec,
+                      size, stepSrcM1, stepDst,
+                      v1, v2, v3,         // inputs
+                      v4, v5, v6, v7,     // indexes
+                      v8, v9, v10, v11,   // outputs
+                      Assembler::m1, false);
+        __ sub(length, length, stepSrcM1);
+      }
 
       __ BIND(ProcessScalar);
     }
