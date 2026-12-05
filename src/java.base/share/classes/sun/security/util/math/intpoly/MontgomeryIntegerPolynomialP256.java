@@ -148,6 +148,11 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
 
     @Override
     protected void square(long[] a, long[] r) {
+        // Keep the mult intrinsic available on platforms that support it.
+        mult(a, a, r);
+    }
+
+    private void squareJava(long[] a, long[] r) {
         // Symmetry needs only 15 wide products, rather than the 25 in mult.
         // Split each product before doubling so no 64-bit product bits are lost.
         long a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4];
@@ -216,9 +221,9 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
         // the next column. p[2] = 0 and p[3] = 2^36 need no products.
         long n = c0 & LIMB_MASK;
         c1 += n + (c0 >>> 52);
-        lo = n * modulus[1];
+        lo = ((n << 44) & LIMB_MASK) - n;
         c1 += lo & LIMB_MASK;
-        c2 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c2 += (n >>> 8) + (lo >> 52);
         c3 += (n << 36) & LIMB_MASK;
         c4 += n >>> 16;
         lo = n * modulus[4];
@@ -227,9 +232,9 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
 
         n = c1 & LIMB_MASK;
         c2 += n + (c1 >>> 52);
-        lo = n * modulus[1];
+        lo = ((n << 44) & LIMB_MASK) - n;
         c2 += lo & LIMB_MASK;
-        c3 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c3 += (n >>> 8) + (lo >> 52);
         c4 += (n << 36) & LIMB_MASK;
         c5 += n >>> 16;
         lo = n * modulus[4];
@@ -238,9 +243,9 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
 
         n = c2 & LIMB_MASK;
         c3 += n + (c2 >>> 52);
-        lo = n * modulus[1];
+        lo = ((n << 44) & LIMB_MASK) - n;
         c3 += lo & LIMB_MASK;
-        c4 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c4 += (n >>> 8) + (lo >> 52);
         c5 += (n << 36) & LIMB_MASK;
         c6 += n >>> 16;
         lo = n * modulus[4];
@@ -249,9 +254,9 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
 
         n = c3 & LIMB_MASK;
         c4 += n + (c3 >>> 52);
-        lo = n * modulus[1];
+        lo = ((n << 44) & LIMB_MASK) - n;
         c4 += lo & LIMB_MASK;
-        c5 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c5 += (n >>> 8) + (lo >> 52);
         c6 += (n << 36) & LIMB_MASK;
         c7 += n >>> 16;
         lo = n * modulus[4];
@@ -260,9 +265,9 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
 
         n = c4 & LIMB_MASK;
         c5 += n + (c4 >>> 52);
-        lo = n * modulus[1];
+        lo = ((n << 44) & LIMB_MASK) - n;
         c5 += lo & LIMB_MASK;
-        c6 += Math.unsignedMultiplyHigh(n, modulus[1]) << 12 | (lo >>> 52);
+        c6 += (n >>> 8) + (lo >> 52);
         c7 += (n << 36) & LIMB_MASK;
         c8 += n >>> 16;
         lo = n * modulus[4];
@@ -305,6 +310,10 @@ public final class MontgomeryIntegerPolynomialP256 extends IntegerPolynomial
     @Override
     @IntrinsicCandidate
     protected void mult(long[] a, long[] b, long[] r) {
+        if (a == b) {
+            squareJava(a, r);
+            return;
+        }
         long aa0 = a[0];
         long aa1 = a[1];
         long aa2 = a[2];
